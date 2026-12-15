@@ -1,5 +1,5 @@
 ﻿import Link from "next/link"
-import { signUp } from "@/lib/actions/auth"
+import { RegisterForm } from "./register-form"
 
 export default async function RegisterPage({
   searchParams,
@@ -23,71 +23,7 @@ export default async function RegisterPage({
           </p>
         </div>
 
-        {params.error && (
-          <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-            {params.error}
-          </p>
-        )}
-
-        <form action={signUp} className="space-y-4">
-          {isAffiliate && <input type="hidden" name="intent" value="affiliate" />}
-          <div className="space-y-1">
-            <label htmlFor="fullName" className="text-sm font-medium text-neutral-700">
-              Nombre completo
-            </label>
-            <input
-              id="fullName"
-              name="fullName"
-              type="text"
-              required
-              className="w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="email" className="text-sm font-medium text-neutral-700">
-              Email
-            </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              required
-              className="w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="password" className="text-sm font-medium text-neutral-700">
-              Contraseña
-            </label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              minLength={6}
-              className="w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="confirmPassword" className="text-sm font-medium text-neutral-700">
-              Confirmar contraseña
-            </label>
-            <input
-              id="confirmPassword"
-              name="confirmPassword"
-              type="password"
-              required
-              minLength={6}
-              className="w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
-            />
-          </div>
-          <button
-            type="submit"
-            className="w-full rounded-md bg-neutral-900 py-2 text-sm font-medium text-white hover:bg-neutral-800"
-          >
-            {isAffiliate ? "Crear cuenta y conseguir mi link" : "Crear cuenta"}
-          </button>
-        </form>
+        <RegisterForm isAffiliate={isAffiliate} initialError={params.error} />
 
         <p className="text-center text-sm text-neutral-500">
           Ya tenes cuenta?{" "}
