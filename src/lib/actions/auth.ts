@@ -11,8 +11,7 @@ import { redirect } from 'next/navigation'
 // Si la persona llego con un link de afiliado (?ref=CODE, guardado como
 // cookie por el middleware), le asignamos ese afiliado en su profile. Usa el
 // service role porque en el momento del signup puede que todavia no haya
-// sesion (si "Confirm email" esta activado en el proyecto de Supabase) y la
-// escritura via RLS del usuario no funcionaria.
+// sesion todavia y la escritura via RLS del usuario no funcionaria.
 async function attributeReferral(userId: string) {
   const cookieStore = await cookies()
   const ref = cookieStore.get('ul_ref')?.value
@@ -35,57 +34,85 @@ async function attributeReferral(userId: string) {
     .is('referred_by_affiliate_id', null)
 }
 
-export async function signUp(formData: FormData) {
-  const email = formData.get('email') as string
-  const password = formData.get('password') as string
-  const confirmPassword = formData.get('confirmPassword') as string
-  const fullName = formData.get('fullName') as string
+export type SignUpState = {
+  error?: string
+  fields?: { fullName: string; email: string }
+}
+
+// Traduce los errores de Supabase Auth que puede ver la persona al registrarse
+// o loguearse. Si no lo reconocemos, mostramos un mensaje generico en vez del
+// texto en ingles.
+function authErrorMessage(error: { code?: string; message: string }): string {
+  const code = error.code ?? ''
+  const msg = error.message.toLowerCase()
+  if (code === 'email_exists' || code === 'user_already_exists' || msg.includes('already been registered') || msg.includes('already registered')) {
+    return 'Ya existe una cuenta con ese email. Iniciá sesión.'
+  }
+  if (code === 'weak_password' || msg.includes('password should')) {
+    return 'La contraseña es muy débil. Usá al menos 6 caracteres.'
+  }
+  if (code === 'email_address_invalid' || msg.includes('invalid email') || msg.includes('is invalid')) {
+    return 'El email no es válido.'
+  }
+  if (code === 'invalid_credentials' || msg.includes('invalid login credentials')) {
+    return 'Email o contraseña incorrectos.'
+  }
+  if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) {
+    return 'Tu cuenta todavía no está activada. Escribinos y la activamos.'
+  }
+  if (code === 'over_request_rate_limit' || msg.includes('rate limit')) {
+    return 'Demasiados intentos seguidos. Probá de nuevo en unos minutos.'
+  }
+  return 'No pudimos completar la operación. Probá de nuevo.'
+}
+
+// Se usa con useActionState: si algo falla devuelve el error y los datos que
+// ya cargo la persona (nombre y email) para que el formulario no se borre.
+// La contraseña nunca se devuelve.
+export async function signUp(_prev: SignUpState, formData: FormData): Promise<SignUpState> {
+  const email = ((formData.get('email') as string) ?? '').trim()
+  const password = (formData.get('password') as string) ?? ''
+  const confirmPassword = (formData.get('confirmPassword') as string) ?? ''
+  const fullName = ((formData.get('fullName') as string) ?? '').trim()
   // Si viene de /register?intent=affiliate (link desde la landing publica
   // /afiliados), damos de alta la cuenta como afiliado automaticamente y la
   // mandamos directo a su panel, en vez de al dashboard de estudiante.
   const intent = formData.get('intent') as string
-
-  const registerRedirect = (params: Record<string, string>) => {
-    const query = new URLSearchParams(params)
-    if (intent === 'affiliate') query.set('intent', 'affiliate')
-    redirect(`/register?${query.toString()}`)
-  }
+  const fields = { fullName, email }
 
   if (password !== confirmPassword) {
-    registerRedirect({ error: 'Las contraseñas no coinciden' })
+    return { error: 'Las contraseñas no coinciden', fields }
+  }
+
+  // El registro no pide confirmar el email: creamos el usuario ya confirmado
+  // con el service role (asi no depende del switch "Confirm email" de
+  // Supabase ni de su limite de emails) y despues iniciamos sesion.
+  const service = createServiceClient()
+  const { data: created, error: createError } = await service.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { full_name: fullName },
+  })
+
+  if (createError || !created.user) {
+    return { error: createError ? authErrorMessage(createError) : 'No pudimos crear la cuenta. Probá de nuevo.', fields }
   }
 
   const supabase = await createClient()
+  const { error: signInError } = await supabase.auth.signInWithPassword({ email, password })
 
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      data: { full_name: fullName },
-    },
-  })
-
-  if (error) {
-    registerRedirect({ error: error.message })
+  if (signInError) {
+    redirect(`/login?message=${encodeURIComponent('Tu cuenta está creada. Iniciá sesión para continuar.')}`)
   }
 
-  if (data.user) {
-    await attributeReferral(data.user.id)
-  }
+  await attributeReferral(created.user.id)
 
-  // Si el proyecto de Supabase tiene "Confirm email" desactivado, signUp ya
-  // devuelve una sesion activa (la cookie la setea createClient() server-side)
-  // y podemos mandar directo al dashboard. Si sigue activado, no hay sesion
-  // todavia y hay que esperar a que confirme por mail.
-  if (data.session) {
-    if (intent === 'affiliate') {
-      await becomeAffiliate()
-      redirect('/dashboard/afiliados')
-    }
-    redirect('/dashboard')
+  if (intent === 'affiliate') {
+    await becomeAffiliate()
+    redirect('/dashboard/afiliados')
   }
-
-  redirect(`/login?message=${encodeURIComponent('Revisa tu email para confirmar la cuenta')}`)
+  redirect('/dashboard')
 }
 
 export async function signIn(formData: FormData) {
@@ -103,7 +130,7 @@ export async function signIn(formData: FormData) {
   const { error } = await supabase.auth.signInWithPassword({ email, password })
 
   if (error) {
-    const query = new URLSearchParams({ error: error.message })
+    const query = new URLSearchParams({ error: authErrorMessage(error) })
     if (redirectTo) query.set('redirect', redirectTo)
     redirect(`/login?${query.toString()}`)
   }
